@@ -33,6 +33,9 @@ jobs:
       - name: Mypy
         run: mypy
 
+      - name: Pytest
+        run: pytest
+
       # Catch packaging errors (entry point, metadata) on every PR.
       - name: Build sanity check
         run: |
