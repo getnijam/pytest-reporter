@@ -41,6 +41,13 @@ dev = ["mypy>=1.8", "ruff>=0.5"]
 [tool.hatch.build.targets.wheel]
 packages = ["src/nijam_pytest"]
 
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# This package is itself a pytest plugin and is installed in the dev environment, so
+# pytest would load it for its own suite (and report a run if NIJAM_API_KEY is set).
+# Switch it off here: the unit tests stay offline.
+addopts = "-p no:nijam"
+
 [tool.mypy]
 strict = true
 files = ["src"]

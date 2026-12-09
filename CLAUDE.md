@@ -24,8 +24,9 @@ Projects created as `pytest` in the dashboard hide trace UI accordingly.
 - **Zero runtime dependencies.** `pytest>=7` is the host. HTTP is **stdlib `urllib`** only
   (no `requests`/`httpx`).
 - Build: **hatchling**, src-layout. Auto-loads via the `pytest11` entry point in `pyproject.toml`.
-- Tooling: `mypy --strict` and `ruff` must stay clean. No automated test suite in v0.1
-  (smoke-test by `pip install -e .` into a sample suite).
+- Tooling: `mypy --strict` and `ruff` must stay clean. Tests: `pytest` (`tests/`, run with
+  `-p no:nijam` so the plugin does not report its own suite) covers the client and the limit
+  notice; everything else is smoke-tested by `pip install -e .` into a sample suite.
 
 ## Layout
 ```
@@ -36,6 +37,7 @@ src/nijam_pytest/
   buffer.py   # ExecutionBuffer, collect during run, flush in chunks at session finish
   models.py   # payload dataclasses (RunContext, TestExecution, FinalizeRunPayload, …)
   log.py      # [nijam]-prefixed warn/info
+  limit.py    # the notice for HTTP 402 (monthly test limit reached; port of pw-reporter limit.ts)
   cli.py      # `nijam-pytest` console script: fetch-failed (re-run only failures)
 ```
 
@@ -65,7 +67,8 @@ link + disable; no further work. Don't change these names/shape without asking.
 - **CI detection** (`ci.py`): per-field `CI var → generic GIT_* → git shell-out → empty`.
   GitHub/GitLab/CircleCI/Bitbucket/generic. Leave `branch` None when unknown (dashboard
   renders "No Branch Info"). Same env-var names as pw-reporter's `ci.ts`.
-- **HTTP**: Bearer `api_key`, 30s timeout, no retries, 402 → "plan limit reached" warning.
+- **HTTP**: Bearer `api_key`, 30s timeout, no retries.
+- **Monthly limit (HTTP 402)**: the API answers 402 `USAGE_LIMIT_REACHED` when the organization has used up `MAX_TESTS_PER_MONTH`. The client prints the notice from `limit.py` once (count, reset date, and on nijam.dev only a pointer to self-hosting), then sends nothing more for the run except the request that finalizes it. The test run and its exit code are never affected. There are no plans and nothing to upgrade to: never word it that way.
 - **Re-run only failures** (`cli.py`, `nijam-pytest` console script): `nijam-pytest fetch-failed` GETs `/v1/projects/:id/failed-tests` (ingest-key authed, identifiers only) and prints the previous run's failed **nodeids** (`pytest $(cat failed.txt)`); via `--export-env "$GITHUB_ENV"` it writes `NIJAM_RUN_GROUP`/`NIJAM_RUN_ATTEMPT`/`NIJAM_RERUN` so the retry's plugin run **clubs under the original run** and is tagged `partialRerun`. `ci.py` honors `NIJAM_RUN_GROUP`/`NIJAM_RUN_ATTEMPT`; `plugin.py` sends `partialRerun` from `NIJAM_RERUN`. The CLI reads config from **env/flags only** (no pytest ini, it runs outside pytest), uses stdlib `argparse`, and is CI-safe: a fetch failure emits nothing + exits 0 (caller's `[ -s failed.txt ]` guard runs the full suite), only bad usage exits non-zero.
 
 ## Guard rails, do NOT

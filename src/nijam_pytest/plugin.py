@@ -344,7 +344,8 @@ class NijamPlugin:
         return stats
 
     def _upload_sources(self) -> None:
-        if not self._run_id:
+        # Past the monthly test limit nothing is uploaded, so don't read the files either.
+        if not self._run_id or self._client.limit_reached:
             return
         for rel, abs_path in self._source_files.items():
             try:

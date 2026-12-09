@@ -12,6 +12,7 @@ import urllib.parse
 import urllib.request
 
 from . import log
+from .limit import limit_notice
 from .models import CreateRunPayload, FinalizeRunPayload, PlanRunPayload, TestExecution
 
 _DEFAULT_API_URL = "https://api.nijam.dev"
@@ -24,9 +25,25 @@ class NijamClient:
         # Treat an unset OR blank api_url as "use the default".
         base = (api_url or "").strip() or _DEFAULT_API_URL
         self._base_url = base.rstrip("/")
+        # Set by the first HTTP 402 (monthly test limit reached). From then on the only
+        # request still sent is the one that finalizes the run, so it is not left open.
+        self._limit_reached = False
 
-    def _send(self, method: str, path: str, body: object) -> bytes | None:
-        """POST/PATCH a JSON body. Returns response bytes on success, else None."""
+    @property
+    def limit_reached(self) -> bool:
+        """True once the API has answered 402: results are no longer being sent."""
+        return self._limit_reached
+
+    def _send(
+        self, method: str, path: str, body: object, *, after_limit: bool = False
+    ) -> bytes | None:
+        """POST/PATCH a JSON body. Returns response bytes on success, else None.
+
+        Once the monthly test limit is reached nothing is sent (None, no request, no
+        log) unless the caller passes `after_limit=True`.
+        """
+        if self._limit_reached and not after_limit:
+            return None
         url = f"{self._base_url}{path}"
         data = json.dumps(body).encode("utf-8")
         req = urllib.request.Request(
@@ -43,16 +60,26 @@ class NijamClient:
                 return bytes(res.read())
         except urllib.error.HTTPError as err:
             if err.code == 402:
-                log.warn(
-                    f"{method} {path} -> 402: plan limit reached; "
-                    "upgrade at nijam.dev to keep reporting"
-                )
+                self._report_limit(err)
             else:
                 log.warn(f"{method} {path} -> {err.code}")
             return None
         except Exception as err:  # URLError, timeout, DNS, TLS, …
             log.warn(f"{method} {url} failed: {err}")
             return None
+
+    def _report_limit(self, err: urllib.error.HTTPError) -> None:
+        """HTTP 402: the organization's monthly test limit is reached. Say so once per
+        run, then stop sending results. The test run itself is never affected."""
+        if self._limit_reached:
+            return
+        self._limit_reached = True
+        try:
+            body = bytes(err.read())
+        except Exception:
+            body = b""
+        for line in limit_notice(body, self._base_url):
+            log.warn(line)
 
     def _get(self, path: str) -> bytes | None:
         """GET a path. Returns response bytes on success, else None (soft-fail)."""
@@ -124,5 +151,6 @@ class NijamClient:
         self._send("POST", f"/v1/runs/{run_id}/source", {"file": file, "content": content})
 
     def finalize_run(self, run_id: str, payload: FinalizeRunPayload) -> None:
-        """Finalize a run with its summary + status."""
-        self._send("PATCH", f"/v1/runs/{run_id}", payload.to_dict())
+        """Finalize a run with its summary + status. Sent even after the monthly test
+        limit is reached, otherwise the run would stay open on the server."""
+        self._send("PATCH", f"/v1/runs/{run_id}", payload.to_dict(), after_limit=True)
